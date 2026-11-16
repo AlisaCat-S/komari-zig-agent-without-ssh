@@ -19,7 +19,7 @@ ARCHES = {
     "arm": (40, 1, "armv7 armada370 armada375 armada38x armadaxp comcerto2k monaco"),
 }
 PACKAGE = "komari-agent"
-PACKAGE_VERSION = "0.2.0"
+PACKAGE_VERSION = "0.2.1"
 
 
 def validate_binary(data, arch):

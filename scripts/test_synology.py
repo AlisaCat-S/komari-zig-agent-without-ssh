@@ -167,6 +167,24 @@ class LifecycleTests(unittest.TestCase):
         self.run_script("preinst")
         self.run_script("postinst")
 
+    def test_preinst_without_installed_package_paths(self):
+        # preinst must validate input even before DSM provides installed paths.
+        paths = ("SYNOPKG_PKGDEST", "SYNOPKG_PKGVAR", "SYNOPKG_PKGTMP")
+        for empty in (False, True):
+            env = {key: value for key, value in self.env.items() if key not in paths}
+            if empty:
+                env.update(dict.fromkeys(paths, ""))
+            for stage in ("INSTALL", "UPGRADE"):
+                with self.subTest(empty=empty, stage=stage):
+                    env["SYNOPKG_PKG_STATUS"] = stage
+                    self.run_script("preinst", env=env)
+                    self.assertFalse(self.config.exists())
+            env.update(SYNOPKG_PKG_STATUS="INSTALL", wizard_token="")
+            result = self.run_script("preinst", env=env, check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("An agent token is required", result.stderr)
+            self.assertIn("An agent token is required", (self.root / "error").read_text())
+
     def test_install_escapes_settings_and_limits_permissions(self):
         token = 'quotes" \\ \n\t\x01 中文 $(touch SHOULD_NOT_EXIST) `id`'
         self.env["wizard_token"] = token

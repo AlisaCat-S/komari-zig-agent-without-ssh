@@ -46,7 +46,9 @@
 
 下载新版本的同架构 `.spk`，再次执行手动安装。升级不重新询问 Token，保留完整配置文件和月流量状态；是否恢复启动由 DSM 按升级前状态管理。Agent 本身不自动更新。
 
-套件版本采用 `0.2.0-构建号`，构建号来自 Release 工作流的 `run_number`，保证此工作流后续发布的套件修订号递增。Agent 的原始标签（包括 `v0.0.0-main.N`）显示在套件描述中。这避免 DSM 拒绝含字母的版本号。Actions 中的开发包使用 Build 工作流自己的编号，供测试使用，升级正式安装请使用 Release 附件。
+套件版本采用 `0.2.1-构建号`，构建号来自 Release 工作流的 `run_number`，保证此工作流后续发布的套件修订号递增。Agent 的原始标签（包括 `v0.0.0-main.N`）显示在套件描述中。这避免 DSM 拒绝含字母的版本号。Actions 中的开发包使用 Build 工作流自己的编号，供测试使用，升级正式安装请使用 Release 附件。
+
+`0.2.1` 修复安装前检查过早要求 `SYNOPKG_PKGDEST`、`SYNOPKG_PKGVAR`、`SYNOPKG_PKGTMP` 的问题：这些变量未提供或为空时，使用 DSM 标准的 `/var/packages/komari-agent/{target,var,tmp}` 路径。安装前仍只校验向导输入，不创建目录或写入配置；运行阶段优先使用 DSM 提供的路径，升级保留原有配置和状态。安装步骤之间的变量可用性见 [SynoCommunity 的说明](https://github.com/SynoCommunity/spksrc/wiki/Makefile-variables#available-variables-in-srcservice-setupsh)，标准路径见[群晖 FHS 文档](https://help.synology.com/developer-guide/integrate_dsm/fhs.html)。
 
 **卸载会删除套件的 Token、配置、上次配置备份和月流量状态，不会删除面板上的历史记录。** 更换面板或 Token 请直接使用管理页，无需卸载。重新安装会采用安装向导的新配置。
 

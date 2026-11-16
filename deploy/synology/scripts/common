@@ -1,10 +1,10 @@
 #!/bin/sh
-# DSM supplies these paths and owns their creation and package-user permissions.
+# DSM owns these directories; preinst may run before their variables are exported.
 set -eu
 umask 077
-PKGDEST=${SYNOPKG_PKGDEST:?missing SYNOPKG_PKGDEST}
-PKGVAR=${SYNOPKG_PKGVAR:?missing SYNOPKG_PKGVAR}
-PKGTMP=${SYNOPKG_PKGTMP:?missing SYNOPKG_PKGTMP}
+PKGDEST=${SYNOPKG_PKGDEST:-/var/packages/komari-agent/target}
+PKGVAR=${SYNOPKG_PKGVAR:-/var/packages/komari-agent/var}
+PKGTMP=${SYNOPKG_PKGTMP:-/var/packages/komari-agent/tmp}
 CONFIG="$PKGVAR/config.json"
 BINARY="$PKGDEST/bin/komari-agent"
 PIDFILE="$PKGTMP/agent.pid"
