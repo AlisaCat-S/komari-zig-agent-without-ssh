@@ -6,6 +6,7 @@ signal-handling fixture. These tests do not emulate DSM Package Center itself.
 """
 import io
 import gzip
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -112,10 +113,12 @@ class LifecycleTests(unittest.TestCase):
             cls.package = spk.build(cls.binary, "amd64", "test", 1, cls.fixture_temp.name, cgi)
         else:
             source = cls.binary.with_suffix(".c")
-            source.write_text('#include <signal.h>\n#include <unistd.h>\n'
+            source.write_text('#include <signal.h>\n#include <unistd.h>\n#include <sys/file.h>\n#include <string.h>\n'
                               'static volatile sig_atomic_t stop=0;\n'
                               'static void term(int sig) {(void)sig;stop=1;}\n'
-                              'int main(void) {signal(SIGTERM,term);while(!stop) pause();return 0;}\n')
+                              'int main(int n,char **v) {if(n==2 && !strcmp(v[1],"dsm-lock")) return flock(9,LOCK_EX)!=0;'
+                              'if(n==2 && !strcmp(v[1],"dsm-try-lock")) return flock(9,LOCK_EX|LOCK_NB)!=0;'
+                              'signal(SIGTERM,term);while(!stop) pause();return 0;}\n')
             subprocess.run(["cc", str(source), "-o", str(cls.binary)], check=True, capture_output=True)
 
     @classmethod
@@ -234,6 +237,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual((self.tmp / "agent.pid").read_text(), first_pid)
         pid = first_pid.split()[0]
         self.assertNotIn(b"test-token", Path(f"/proc/{pid}/cmdline").read_bytes())
+        self.assertNotIn(b"wizard_token=", Path(f"/proc/{pid}/environ").read_bytes())
         self.assertEqual(os.readlink(f"/proc/{pid}/cwd"), str(self.var / "state"))
         self.run_script("start-stop-status", "restart")
         self.assertNotEqual((self.tmp / "agent.pid").read_text(), first_pid)
@@ -252,6 +256,37 @@ class LifecycleTests(unittest.TestCase):
             finally:
                 other.terminate()
 
+    def test_concurrent_starts_and_missing_pid_never_duplicate(self):
+        self.install()
+        def instances():
+            found = set()
+            for proc in Path("/proc").glob("[0-9]*"):
+                try:
+                    if os.readlink(proc / "exe") == str(self.agent):
+                        found.add(int(proc.name))
+                except (FileNotFoundError, PermissionError):
+                    pass
+            return found
+        try:
+            with ThreadPoolExecutor(6) as pool:
+                list(pool.map(lambda _: self.run_script("start-stop-status", "start"), range(6)))
+            pidfile = self.tmp / "agent.pid"
+            record = pidfile.read_text()
+            expected = {int(record.split()[0])}
+            self.assertEqual(instances(), expected)
+            pidfile.unlink()
+            try:
+                for action in ("start", "restart", "stop", "status"):
+                    self.assertEqual(self.run_script("start-stop-status", action, check=False).returncode, 1)
+                self.assertEqual(instances(), expected)
+            finally:
+                pidfile.write_text(record)
+            self.run_script("start-stop-status", "stop")
+            self.assertFalse(instances())
+        finally:
+            for pid in instances():
+                os.kill(pid, 15)
+
     def test_wrong_birth_time_does_not_signal_same_executable(self):
         self.install()
         self.run_script("start-stop-status", "start")
@@ -260,8 +295,8 @@ class LifecycleTests(unittest.TestCase):
         pid = int(original.split()[0])
         try:
             pidfile.write_text(f"{pid} 0\n")
-            self.assertEqual(self.run_script("start-stop-status", "status", check=False).returncode, 3)
-            self.run_script("start-stop-status", "stop")
+            self.assertEqual(self.run_script("start-stop-status", "status", check=False).returncode, 1)
+            self.assertNotEqual(self.run_script("start-stop-status", "stop", check=False).returncode, 0)
             os.kill(pid, 0)
         finally:
             pidfile.write_text(original)
@@ -278,7 +313,7 @@ class LifecycleTests(unittest.TestCase):
             self.env["wizard_endpoint"] = f"http://127.0.0.1:{server.server_address[1]}"
             self.install()
             config = json.loads(self.config.read_text())
-            config.update(custom_ipv4="203.0.113.1", custom_ipv6="2001:db8::1", reconnect_interval=1)
+            config.update(custom_ipv4="203.0.113.1", custom_ipv6="2001:db8::1", reconnect_interval=1, debug_log=True)
             self.config.write_text(json.dumps(config))
             self.run_script("start-stop-status", "start")
             deadline = time.monotonic() + 20
@@ -294,6 +329,9 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual(telemetry["http_reports_confirmed"], 0)
             self.assertGreater(telemetry["basic_info_confirmed_at"], 0)
             self.assertNotIn("test-token", json.dumps(telemetry))
+            log = (self.tmp / "agent.log").read_text()
+            self.assertIn("websocket handshake accepted", log)
+            self.assertNotIn("test-token", log)
         finally:
             self.run_script("start-stop-status", "stop")
             server.shutdown()
@@ -302,11 +340,69 @@ class LifecycleTests(unittest.TestCase):
 
     def test_start_failure_is_reported(self):
         self.install()
-        self.agent.write_text("#!/bin/sh\nexit 42\n")
+        self.agent.rename(self.agent.with_suffix(".working"))
+        self.agent.write_text('#!/bin/sh\ncase "$1" in dsm-* ) exec "$0.working" "$@" ;; esac\nexit 42\n')
+        self.agent.chmod(0o755)
         result = self.run_script("start-stop-status", "start", check=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("exited during startup", result.stderr)
         self.assertFalse((self.tmp / "agent.pid").exists())
+
+    def test_resources_across_reporting_reconnects(self):
+        if not self.real_agent:
+            self.skipTest("requires the packaged agent")
+        from mock_komari_smoke import websocket_accept, read_ws_frame, write_ws_frame
+        from test_monitoring_runtime import Server, Handler
+        from queue import Queue
+        checkpoints = Queue()
+        resume = threading.Event()
+
+        class CyclingPanel(Handler):
+            def do_GET(self):
+                self.send_response(101)
+                self.send_header("Upgrade", "websocket")
+                self.send_header("Connection", "Upgrade")
+                self.send_header("Sec-WebSocket-Accept", websocket_accept(self.headers["Sec-WebSocket-Key"]))
+                self.end_headers()
+                self.close_connection = True
+                opcode, payload = read_ws_frame(self.connection, timeout=5)
+                if opcode != 1 or json.loads(payload).get("method") != "agent.report":
+                    return
+                self.server.reports += 1
+                if self.server.reports in (8, 72):
+                    resume.clear()
+                    checkpoints.put(self.server.reports)
+                    resume.wait(10)
+                write_ws_frame(self.connection, 8, b"")
+
+        server = Server(("127.0.0.1", 0), CyclingPanel)
+        server.reports = 0
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            self.env["wizard_endpoint"] = f"http://127.0.0.1:{server.server_port}"
+            self.install()
+            config = json.loads(self.config.read_text())
+            config.update(custom_ipv4="203.0.113.1", custom_ipv6="2001:db8::1", reconnect_interval=1)
+            self.config.write_text(json.dumps(config))
+            self.run_script("start-stop-status", "start")
+            proc = Path("/proc") / (self.tmp / "agent.pid").read_text().split()[0]
+            samples = []
+            for expected in (8, 72):
+                self.assertEqual(checkpoints.get(timeout=120), expected)
+                time.sleep(.3)  # let the previous connection's reader/heartbeat exit
+                status = dict(line.split(":", 1) for line in (proc / "status").read_text().splitlines())
+                samples.append((int(status["VmRSS"].split()[0]), len(list((proc / "fd").iterdir())), int(status["Threads"])))
+                resume.set()
+            print(f"DSM agent after 8/72 reconnects (RSS KiB, FDs, threads): {samples}", flush=True)
+            for before, after, allowance in zip(*samples, (1024, 1, 1)):
+                self.assertLessEqual(after - before, allowance, samples)
+        finally:
+            resume.set()
+            self.run_script("start-stop-status", "stop")
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
 
     def test_http_confirmation_and_failed_report_status(self):
         if not self.real_agent:

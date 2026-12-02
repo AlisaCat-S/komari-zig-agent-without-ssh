@@ -33,6 +33,26 @@ async function main() {
     await page.waitForFunction(() => document.getElementById("interval").value === "4");
     assert.ok(await page.locator("#save").isDisabled());
 
+    // A delayed read from before a save must not restore the old form/revision.
+    let releaseRead, readStarted;
+    const held = new Promise(resolve => { releaseRead = resolve; });
+    const started = new Promise(resolve => { readStarted = resolve; });
+    await page.route("**/api.cgi", async route => {
+      if (route.request().method() !== "GET" || !readStarted) return route.continue();
+      const old = await route.fetch();
+      readStarted(); readStarted = null;
+      await held;
+      await route.fulfill({ response: old }).catch(() => {}); // canceled by save
+    });
+    await page.locator("#interval").fill("6");
+    await page.locator("#refresh").click();
+    await started;
+    await page.locator("#save").click();
+    await page.waitForFunction(() => document.getElementById("edit-state").textContent === "已保存");
+    releaseRead();
+    await page.unrouteAll({ behavior: "wait" });
+    assert.equal(await page.locator("#interval").inputValue(), "6");
+
     // A second editor must get a conflict rather than silently replace newer data.
     const second = await browser.newPage();
     await second.goto(url);

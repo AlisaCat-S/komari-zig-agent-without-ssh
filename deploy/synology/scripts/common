@@ -47,7 +47,8 @@ process_matches() {
 running() {
     [ -r "$PIDFILE" ] || return 1
     IFS=' ' read -r PID BIRTH < "$PIDFILE" || return 1
-    case "$PID:$BIRTH" in *[!0-9:]*|:*|*:) return 1 ;; esac
+    case "$PID" in ''|*[!0-9]*) return 1 ;; esac
+    case "$BIRTH" in ''|*[!0-9]*) return 1 ;; esac
     [ "$PID" -gt 1 ] || return 1
     process_matches
 }

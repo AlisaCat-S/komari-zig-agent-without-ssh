@@ -1,6 +1,6 @@
 "use strict";
 const $ = id => document.getElementById(id);
-let revision = "", loaded = false, dirty = false, saving = false, polling = false;
+let revision = "", loaded = false, dirty = false, saving = false, polling = null;
 
 function sessionToken() {
   // Read only a same-origin DSM opener/parent. Never ask for or store the DSM password.
@@ -20,11 +20,11 @@ function notice(message, error = false) {
   $("notice").hidden = !message;
 }
 
-async function request(body) {
+async function request(body, signal) {
   const token = sessionToken();
   if (!token) throw new Error("请先登录 DSM，再从主菜单打开 Komari Monitor，并保持 DSM 窗口打开。");
   const headers = { "X-SYNO-TOKEN": token, "X-Komari-Request": "1" };
-  const options = { headers, cache: "no-store", credentials: "same-origin" };
+  const options = { headers, signal, cache: "no-store", credentials: "same-origin", redirect: "error" };
   if (body) {
     Object.assign(options, { method: "POST", body: JSON.stringify(body) });
     headers["Content-Type"] = "application/json";
@@ -93,16 +93,31 @@ function render(data) {
 
 async function refresh(manual = false) {
   if (polling || saving) return;
-  polling = true;
-  try { render(await request()); if (manual) notice("状态已刷新。"); }
+  const read = polling = new AbortController();
+  const timeout = setTimeout(() => read.abort(), 15000);
+  try {
+    const data = await request(null, read.signal);
+    if (polling !== read) return;
+    if (manual || $("poll-state").textContent === "刷新失败") notice("状态已刷新。");
+    render(data);
+  }
   catch (error) {
+    if (polling !== read) return;
     $("poll-state").textContent = "刷新失败";
     $("status-title").textContent = "状态暂不可用";
     $("status-description").textContent = "请恢复 DSM 会话后刷新；下方数据可能已过期。";
     $("state-dot").className = "dot warn";
     $("fields").disabled = true;
-    notice(error.message, true);
-  } finally { polling = false; }
+    notice(read.signal.aborted ? "读取状态超时，请刷新重试。" : error.message, true);
+  } finally {
+    clearTimeout(timeout);
+    if (polling === read) polling = null;
+  }
+}
+
+function cancelRefresh() {
+  polling?.abort();
+  polling = null;
 }
 
 $("settings").addEventListener("input", () => {
@@ -110,7 +125,8 @@ $("settings").addEventListener("input", () => {
 });
 $("settings").addEventListener("submit", async event => {
   event.preventDefault();
-  if (saving || !loaded) return;
+  if (saving || !loaded || $("fields").disabled) return;
+  cancelRefresh();
   saving = true; $("fields").disabled = true; $("save").textContent = "正在应用…";
   const payload = { revision, endpoint: $("endpoint").value.trim(), token: $("token").value,
     interval: Number($("interval").value), protocol_version: Number($("protocol").value),
@@ -126,6 +142,7 @@ $("settings").addEventListener("submit", async event => {
 });
 $("refresh").addEventListener("click", () => refresh(true));
 $("discard").addEventListener("click", async () => {
+  cancelRefresh();
   dirty = false; $("token").value = ""; $("save").disabled = true; $("discard").disabled = true;
   $("edit-state").textContent = "未修改";
   await refresh(true);

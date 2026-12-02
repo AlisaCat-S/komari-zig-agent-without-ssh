@@ -75,11 +75,12 @@ fn authorize(a: std.mem.Allocator) !void {
     if (!success(auth.term) or username.len == 0 or username[0] == '-' or std.mem.indexOfScalar(u8, username, 0) != null) return error.Unauthorized;
     var clean_env = compat.emptyEnvMap(a);
     try clean_env.put("PATH", "/usr/bin:/bin");
-    const groups = compat.runOutputIgnoreStderr(a, &.{ id_path, "-Gn", username }, &clean_env, 8192) catch return error.Forbidden;
+    const groups = compat.runOutputIgnoreStderr(a, &.{ id_path, "-G", username }, &clean_env, 8192) catch return error.Forbidden;
     if (!success(groups.term)) return error.Forbidden;
     var names = std.mem.tokenizeAny(u8, groups.stdout, " \t\r\n");
     while (names.next()) |name| {
-        if (std.mem.eql(u8, name, "administrators")) {
+        // DSM reserves numeric GID 101 for administrators. Names can contain spaces.
+        if (std.mem.eql(u8, name, "101")) {
             // Preserve package identity when a shell is spawned from this setuid-package CGI.
             const uid = c.geteuid();
             if (uid == 0 or c.setresuid(uid, uid, uid) != 0) return error.Forbidden;
@@ -129,7 +130,12 @@ fn service(a: std.mem.Allocator, action: []const u8) !bool {
     try service_env.put("SYNOPKG_PKGDEST", root ++ "/target");
     try service_env.put("SYNOPKG_PKGVAR", root ++ "/var");
     try service_env.put("SYNOPKG_PKGTMP", root ++ "/tmp");
+    try service_env.put("KOMARI_CONTROL_LOCKED", "1");
     const result = try compat.runOutputIgnoreStderr(a, &.{ "/bin/sh", control_path, action }, &service_env, 8192);
+    if (std.mem.eql(u8, action, "status") and !success(result.term)) {
+        if (result.term == .exited and result.term.exited == 3) return false;
+        return error.ServiceUnavailable;
+    }
     return success(result.term);
 }
 
@@ -164,7 +170,7 @@ fn string(value: std.json.Value, limit: usize) ![]const u8 {
 }
 
 fn saveConfig(a: std.mem.Allocator, updates: std.json.ObjectMap) !void {
-    // One writer across CGI requests. Lifecycle scripts are still controlled by DSM.
+    // Package Center and panel saves share this lock for the entire transaction.
     const lock = try lockConfig();
     defer _ = c.close(lock);
     const requested = updates.get("revision") orelse return error.InvalidInput;

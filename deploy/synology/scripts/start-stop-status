@@ -2,28 +2,53 @@
 . "$(dirname "$0")/common"
 BINARY_REAL=$(readlink -f "$BINARY")
 
+# Panel saves hold ui.lock across status, stop, config replacement and restart.
+case "${1:-}" in
+    start|stop|restart|status)
+        if [ "${KOMARI_CONTROL_LOCKED:-}" != 1 ]; then
+            exec 9>>"$PKGVAR/ui.lock"
+            "$BINARY" dsm-lock || fail 'Cannot lock package controls.'
+        fi ;;
+esac
+
+claim_instance() {
+    exec 8>>"$PKGVAR/instance.lock"
+    "$BINARY" dsm-try-lock 9>&8 || fail 'Cannot confirm the package agent is stopped. Check its PID record.'
+}
+
 start_agent() {
     if running; then return 0; fi
     [ -s "$CONFIG" ] || fail 'Agent configuration is missing. Reinstall the package to configure it.'
     [ -x "$BINARY" ] || fail 'Agent binary is missing or not executable.'
     mkdir -p "$PKGVAR/state"
     cd "$PKGVAR/state"
+    # Inherited by the agent, so even a lost PID file cannot allow a duplicate.
+    claim_instance
     export KOMARI_STATUS_FILE="$PKGTMP/status.json"
+    unset wizard_token KOMARI_CONTROL_LOCKED
     # Keep the previous startup log, and keep the token out of the process command line.
     [ ! -f "$LOGFILE" ] || mv -f "$LOGFILE" "$LOGFILE.previous"
-    nohup "$BINARY" --config "$CONFIG" </dev/null >"$LOGFILE" 2>&1 &
-    PID=$!
+    # Publish the child's identity before exec: a dead controller or full disk
+    # must not leave a live agent without its PID record.
+    nohup sh -c '
+        set -eu
+        birth=$(awk "{print \$22}" "/proc/$$/stat")
+        printf "%s %s\n" "$$" "$birth" >"$1.new"
+        mv -f "$1.new" "$1"
+        exec "$2" --config "$3" 9>&-
+    ' sh "$PIDFILE" "$BINARY" "$CONFIG" </dev/null >"$LOGFILE" 2>&1 &
     sleep 1
-    BIRTH=$(sed 's/^.*) //' "/proc/$PID/stat" 2>/dev/null | awk '{print $20}')
-    if ! process_matches; then
-        wait "$PID" 2>/dev/null || true
+    if ! running; then
+        # Drop our copy first. Do not erase the record of a still-starting child.
+        exec 8>&-
+        claim_instance
+        rm -f "$PIDFILE"
         fail 'Agent exited during startup. Check the package tmp/agent.log.'
     fi
-    printf '%s %s\n' "$PID" "$BIRTH" > "$PIDFILE"
 }
 
 stop_agent() {
-    if ! running; then rm -f "$PIDFILE"; return 0; fi
+    if ! running; then claim_instance; rm -f "$PIDFILE"; return 0; fi
     kill -TERM "$PID"
     count=0
     while process_matches; do
@@ -38,7 +63,7 @@ case "${1:-}" in
     start) start_agent ;;
     stop) stop_agent ;;
     restart) stop_agent; start_agent ;;
-    status) if running; then exit 0; else exit 3; fi ;;
+    status) if running; then exit 0; fi; claim_instance; exit 3 ;;
     prestart) [ -s "$CONFIG" ] && [ -x "$BINARY" ] ;;
     prestop) exit 0 ;;
     log) printf '%s\n' "$LOGFILE" ;;

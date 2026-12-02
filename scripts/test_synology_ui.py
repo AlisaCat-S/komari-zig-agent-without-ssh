@@ -26,11 +26,11 @@ def setup_fixture():
     for filename, source in {
         "authenticate": '#!/bin/sh\n[ "$HTTP_X_SYNO_TOKEN" = test-syno-token ] || exit 1\n'
                         'case "$HTTP_COOKIE" in admin) echo admin ;; viewer) echo viewer ;; esac\n',
-        "id": '#!/bin/sh\ncase "$2" in admin) echo "users administrators" ;; viewer) echo users ;; *) exit 1 ;; esac\n',
+        "id": '#!/bin/sh\n[ "$1" = -G ] || exit 1\ncase "$2" in admin) echo "100 101" ;; viewer) echo "100 1101" ;; *) exit 1 ;; esac\n',
         "scripts/start-stop-status": '''#!/bin/sh
 set -eu
 case "$1" in
-  status) [ -f "$SYNOPKG_PKGTMP/running" ] || exit 3 ;;
+  status) [ ! -f "$SYNOPKG_PKGTMP/status-fails" ] || exit 1; [ -f "$SYNOPKG_PKGTMP/running" ] || exit 3 ;;
   stop) [ ! -f "$SYNOPKG_PKGTMP/stop-fails" ] || exit 1; rm -f "$SYNOPKG_PKGTMP/running" ;;
   start) grep -q 'fail-start' "$SYNOPKG_PKGVAR/config.json" && exit 1
          touch "$SYNOPKG_PKGTMP/running" ;;
@@ -40,7 +40,7 @@ esac
         path = PACKAGE_ROOT / filename
         path.write_text(source)
         path.chmod(0o755)
-    for marker in ("running", "stop-fails", "status.json"):
+    for marker in ("running", "stop-fails", "status-fails", "status.json"):
         (PACKAGE_ROOT / "tmp" / marker).unlink(missing_ok=True)
 
 
@@ -148,6 +148,14 @@ class ApiTests(unittest.TestCase):
         (PACKAGE_ROOT / "tmp/stop-fails").touch()
         original = (PACKAGE_ROOT / "var/config.json").read_bytes()
         self.assertEqual(invoke({"revision": self.current()["revision"], "interval": 4})[0], 500)
+        self.assertEqual((PACKAGE_ROOT / "var/config.json").read_bytes(), original)
+
+    def test_unknown_service_state_is_not_treated_as_stopped(self):
+        revision = self.current()["revision"]
+        original = (PACKAGE_ROOT / "var/config.json").read_bytes()
+        (PACKAGE_ROOT / "tmp/status-fails").touch()
+        self.assertEqual(invoke()[0], 500)
+        self.assertEqual(invoke({"revision": revision, "interval": 4})[0], 500)
         self.assertEqual((PACKAGE_ROOT / "var/config.json").read_bytes(), original)
 
     def test_state_does_not_promote_ws_send_to_http_confirmation(self):

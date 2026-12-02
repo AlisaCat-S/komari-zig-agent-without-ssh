@@ -243,9 +243,9 @@ fn finishConnectHandshake(allocator: std.mem.Allocator, url: []const u8, target:
     defer allocator.free(request);
     try raw.writer().writeAll(request);
     try raw.flush();
-    debug.log("websocket upgrade request sent path={s}", .{request_target});
+    debug.log("websocket upgrade request sent", .{});
     try readHandshake(raw.reader(), nonce, allocator);
-    debug.log("websocket handshake accepted path={s}", .{request_target});
+    debug.log("websocket handshake accepted", .{});
     const client = try allocator.create(Client);
     client.* = .{ .raw = raw };
     if (raw_http.proxy_authorization) |authorization| allocator.free(authorization);

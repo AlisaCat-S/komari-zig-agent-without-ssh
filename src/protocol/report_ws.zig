@@ -225,7 +225,7 @@ fn connectReportWsWithRetries(allocator: std.mem.Allocator, cfg: config.Config, 
     while (retry <= cfg.max_retries) : (retry += 1) {
         if (isStopRequested(stop_requested)) return error.ShutdownRequested;
         local_status.connection("connecting", "websocket", v2_state.uploadProtocolVersion());
-        debug.log("report websocket connect attempt {d} to {s}", .{ retry + 1, cfg.endpoint });
+        debug.log("report websocket connect attempt {d}", .{retry + 1});
         const ws = connectReportWs(allocator, cfg) catch |err| {
             local_status.failure(err);
             debug.log("report websocket connect attempt {d} failed: {s}", .{ retry + 1, @errorName(err) });

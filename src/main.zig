@@ -41,6 +41,22 @@ pub fn main(init: std.process.Init.Minimal) !void {
     while (args_iter.next()) |arg| try args_list.append(config_allocator, arg);
     const args = try args_list.toOwnedSlice(config_allocator);
 
+    // DSM control scripts share an open file description with this short-lived
+    // helper. Use the kernel lock directly; DSM need not ship a flock command.
+    if (builtin.os.tag == .linux and args.len == 2) {
+        const lock = std.posix.LOCK;
+        const operation: i32 = if (std.mem.eql(u8, args[1], "dsm-lock"))
+            lock.EX
+        else if (std.mem.eql(u8, args[1], "dsm-try-lock"))
+            lock.EX | lock.NB
+        else
+            0;
+        if (operation != 0) {
+            if (std.os.linux.flock(9, operation) != 0) return error.DsmLockUnavailable;
+            return;
+        }
+    }
+
     var cfg = try config.parseArgs(config_allocator, args);
     try cfg.loadEnv(config_allocator);
     if (cfg.config_file.len != 0) try cfg.loadJsonFile(config_allocator, cfg.config_file);

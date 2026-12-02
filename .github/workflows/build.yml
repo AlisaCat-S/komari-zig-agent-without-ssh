@@ -50,8 +50,23 @@ jobs:
         run: python3 scripts/test_synology.py -v
       - name: Install Zig for isolated DSM API tests
         run: bash scripts/install_zig_ci.sh "zig-x86_64-linux-${ZIG_VERSION}.tar.xz" "${ZIG_SHA256}"
-      - name: Test DSM authentication and configuration recovery
-        run: python3 scripts/test_synology_ui.py
+      - name: Test DSM authentication, configuration recovery and browser interactions
+        run: |
+          npm install --prefix build/synology/browser-test --no-save --no-package-lock playwright-core@1.55.1
+          python3 scripts/test_synology_ui.py --serve 8876 &
+          fixture=$!
+          trap 'kill "$fixture" 2>/dev/null || true' EXIT
+          until curl -fsS -o /dev/null http://127.0.0.1:8876/ 2>/dev/null; do
+            kill -0 "$fixture" || { wait "$fixture"; exit 1; }
+            sleep 1
+          done
+          PLAYWRIGHT_MODULE="$PWD/build/synology/browser-test/node_modules/playwright-core" \
+            node scripts/test_synology_browser.cjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: dsm-panel-preview
+          path: build/synology/ui-*.png
+          if-no-files-found: error
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: komari-agent-dsm7-experimental
@@ -287,7 +302,8 @@ jobs:
 
   linux-arch-agent-smoke:
     name: Linux Arch Agent Smoke (${{ matrix.arch }})
-    runs-on: ubuntu-latest
+    # This matrix uses the qemu-*-static binaries shipped by Noble.
+    runs-on: ubuntu-24.04
     needs: build
     strategy:
       fail-fast: false

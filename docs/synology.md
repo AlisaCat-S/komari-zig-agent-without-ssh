@@ -24,7 +24,7 @@
 
 - **面板地址**：填写 `https://panel.example` 一类的完整地址。HTTPS 会校验证书。
 - **Agent Token**：填写面板中为这台 NAS 创建的 Agent Token，不是 DSM 登录密码。
-- **上报间隔**：默认 3 秒，安装向导接受 1–86400 的整数秒，管理页可按 0.1 秒调整。
+- **上报间隔**：默认 3 秒，安装向导接受 1–86400 的整数秒，管理页可按 0.1 秒调整；Agent 的实际发送间隔不低于 1 秒。
 - **协议和过滤**：管理页可选择 V1/V2 协议。网卡列表用逗号分隔并支持 `*`，包含列表优先于排除列表，仍遵循 Agent 的默认排除规则。挂载点用分号分隔，例如 `/volume1;/volume2`。其他已有配置字段会保留。
 - **启停**：在套件中心操作 Komari Minimal Monitor。启用后的开机启停由 DSM 调用套件生命周期脚本。
 
@@ -46,7 +46,9 @@
 
 下载新版本的同架构 `.spk`，再次执行手动安装。升级不重新询问 Token，保留完整配置文件和月流量状态；是否恢复启动由 DSM 按升级前状态管理。Agent 本身不自动更新。
 
-套件版本采用 `0.2.1-构建号`，构建号来自 Release 工作流的 `run_number`，保证此工作流后续发布的套件修订号递增。Agent 的原始标签（包括 `v0.0.0-main.N`）显示在套件描述中。这避免 DSM 拒绝含字母的版本号。Actions 中的开发包使用 Build 工作流自己的编号，供测试使用，升级正式安装请使用 Release 附件。
+套件版本采用 `0.2.2-构建号`，构建号来自 Release 工作流的 `run_number`，保证此工作流后续发布的套件修订号递增。Agent 的原始标签（包括 `v0.0.0-main.N`）显示在套件描述中。这避免 DSM 拒绝含字母的版本号。Actions 中的开发包使用 Build 工作流自己的编号，供测试使用，升级正式安装请使用 Release 附件。
+
+`0.2.2` 将套件中心的启停与面板保存串行处理。进程持有实例锁；如果 PID 记录丢失或损坏，套件会报错，不启动第二个进程，也不猜测要停止哪个 PID。请勿删除锁文件来强行启动；无法确认旧进程身份时，可在维护窗口重启 NAS 后由套件中心启动。旧版开过调试日志的用户，如曾对外分享日志，建议轮换 Agent Token。
 
 `0.2.1` 修复安装前检查过早要求 `SYNOPKG_PKGDEST`、`SYNOPKG_PKGVAR`、`SYNOPKG_PKGTMP` 的问题：这些变量未提供或为空时，使用 DSM 标准的 `/var/packages/komari-agent/{target,var,tmp}` 路径。安装前仍只校验向导输入，不创建目录或写入配置；运行阶段优先使用 DSM 提供的路径，升级保留原有配置和状态。安装步骤之间的变量可用性见 [SynoCommunity 的说明](https://github.com/SynoCommunity/spksrc/wiki/Makefile-variables#available-variables-in-srcservice-setupsh)，标准路径见[群晖 FHS 文档](https://help.synology.com/developer-guide/integrate_dsm/fhs.html)。
 
