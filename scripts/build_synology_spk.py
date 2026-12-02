@@ -19,7 +19,7 @@ ARCHES = {
     "arm": (40, 1, "armv7 armada370 armada375 armada38x armadaxp comcerto2k monaco"),
 }
 PACKAGE = "komari-agent"
-PACKAGE_VERSION = "0.2.2"
+PACKAGE_VERSION = "1.0.0"
 
 
 def validate_binary(data, arch):
@@ -149,7 +149,7 @@ def build(binary, arch, version, build_number, output_dir, cgi=None):
         "maintainer_url": "https://github.com/AlisaCat-S/komari-zig-agent-without-ssh",
         "support_url": "https://github.com/AlisaCat-S/komari-zig-agent-without-ssh/issues",
         "thirdparty": "yes",
-        "beta": "yes",
+        "beta": "no",
         "ctl_stop": "yes",
         "startable": "yes",
         "silent_install": "no",

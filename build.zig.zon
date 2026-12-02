@@ -1,6 +1,6 @@
 .{
     .name = .komari_zig_agent,
-    .version = "0.0.1",
+    .version = "1.0.0",
     .fingerprint = 0x236bacb9010eb037,
     .minimum_zig_version = "0.16.0",
     .paths = .{

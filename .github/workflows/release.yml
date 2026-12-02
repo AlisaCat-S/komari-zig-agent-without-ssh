@@ -56,6 +56,11 @@ jobs:
               [ "$WORKFLOW_EVENT" = "push" ]
               [ -n "$WORKFLOW_HEAD_SHA" ]
               tag="v0.0.0-main.${WORKFLOW_RUN_NUMBER}"
+              # An explicit release commit replaces the automatic snapshot tag.
+              subject="$(git log -1 --format=%s "$WORKFLOW_HEAD_SHA")"
+              if [[ "$subject" =~ ^release:\ (v[0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+                tag="${BASH_REMATCH[1]}"
+              fi
               source_ref="$WORKFLOW_HEAD_SHA"
               create_tag=true
               ;;
