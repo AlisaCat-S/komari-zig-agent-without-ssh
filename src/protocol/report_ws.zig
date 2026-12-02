@@ -100,7 +100,9 @@ pub fn loop(allocator: std.mem.Allocator, cfg: config.Config, stop_requested: ?*
     var stdout = compat.fileWriter(std.Io.File.stdout(), &stdout_buf);
     defer stdout.flush() catch {};
 
-    while (!isStopRequested(stop_requested)) {
+    // A successful upgrade followed by an immediate close is a reconnect too.
+    // The loop body's defers release the old connection before waiting.
+    while (!isStopRequested(stop_requested)) : (_ = sleepOrStop(reconnectSleepSeconds(cfg.reconnect_interval), stop_requested)) {
         var ws = connectReportWsWithRetries(allocator, cfg, stop_requested) catch |err| blk: {
             if (v2_state.requestedProtocolVersion() >= 2 and v2_state.uploadProtocolVersion() >= 2) {
                 const fallback_ws = runPostFallback(allocator, cfg, stop_requested) catch |fallback_err| {

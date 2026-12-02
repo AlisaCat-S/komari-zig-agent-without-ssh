@@ -368,6 +368,7 @@ class LifecycleTests(unittest.TestCase):
                 opcode, payload = read_ws_frame(self.connection, timeout=5)
                 if opcode != 1 or json.loads(payload).get("method") != "agent.report":
                     return
+                self.server.arrivals.append(time.monotonic())
                 self.server.reports += 1
                 if self.server.reports in (8, 72):
                     resume.clear()
@@ -377,6 +378,7 @@ class LifecycleTests(unittest.TestCase):
 
         server = Server(("127.0.0.1", 0), CyclingPanel)
         server.reports = 0
+        server.arrivals = []
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
@@ -395,6 +397,8 @@ class LifecycleTests(unittest.TestCase):
                 samples.append((int(status["VmRSS"].split()[0]), len(list((proc / "fd").iterdir())), int(status["Threads"])))
                 resume.set()
             print(f"DSM agent after 8/72 reconnects (RSS KiB, FDs, threads): {samples}", flush=True)
+            gaps = [b - a for a, b in zip(server.arrivals, server.arrivals[1:])]
+            self.assertGreaterEqual(min(gaps), .9, "short-lived successful connections bypassed reconnect_interval")
             for before, after, allowance in zip(*samples, (1024, 1, 1)):
                 self.assertLessEqual(after - before, allowance, samples)
         finally:
