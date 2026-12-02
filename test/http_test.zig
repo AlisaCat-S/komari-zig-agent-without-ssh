@@ -20,8 +20,8 @@ test "endpoint helpers trim slash and place token query" {
     const allocator = arena.allocator();
 
     try std.testing.expectEqualStrings(
-        "https://panel.example/api/clients/uploadBasicInfo?token=tok",
-        try http.basicInfoUrl(allocator, "https://panel.example/", "tok"),
+        "https://panel.example/api/clients/uploadBasicInfo?token=a%26b%2Bc",
+        try http.basicInfoUrl(allocator, "https://panel.example/", "a&b+c"),
     );
     try std.testing.expectEqualStrings(
         "https://panel.example/api/clients/v2/rpc?token=tok",
@@ -47,8 +47,8 @@ test "websocket helpers convert scheme" {
         try http.reportWsUrl(allocator, "https://panel.example/", "tok"),
     );
     try std.testing.expectEqualStrings(
-        "wss://panel.example/api/clients/v2/rpc?token=tok",
-        try http.reportWsUrlForProtocol(allocator, "https://panel.example/", "tok", 2),
+        "wss://panel.example/api/clients/v2/rpc?token=a%20b%25",
+        try http.reportWsUrlForProtocol(allocator, "https://panel.example/", "a b%", 2),
     );
     try std.testing.expectEqualStrings(
         "wspanel.example/api/clients/report?token=tok",

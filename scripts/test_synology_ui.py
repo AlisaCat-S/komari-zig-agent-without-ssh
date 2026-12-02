@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Compile and exercise the real CGI with isolated DSM authentication/service fixtures."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import time
@@ -163,6 +165,38 @@ class ApiTests(unittest.TestCase):
         telemetry = {"connection": "connected", "reports_sent": 8, "http_reports_confirmed": 0}
         (PACKAGE_ROOT / "tmp/status.json").write_text(json.dumps(telemetry))
         self.assertEqual(self.current()["telemetry"], telemetry)
+
+    def test_package_center_stop_during_real_panel_save_stays_stopped(self):
+        control = PACKAGE_ROOT / "scripts/start-stop-status"
+        config = PACKAGE_ROOT / "var/config.json"
+        config.write_text(json.dumps({"endpoint": "http://127.0.0.1:1", "token": "fixture", "interval": 3,
+                                      "custom_ipv4": "203.0.113.1", "custom_ipv6": "2001:db8::1"}))
+        backup = config.with_name("config.json.previous")
+        backup.unlink(missing_ok=True)
+        for name in ("start-stop-status", "common"):
+            shutil.copyfile(ROOT / "deploy/synology/scripts" / name, control.with_name(name))
+        shutil.copy2(CGI.with_name("komari-agent"), PACKAGE_ROOT / "target/bin/komari-agent")
+        env = dict(os.environ, SYNOPKG_PKGDEST=str(PACKAGE_ROOT / "target"),
+                   SYNOPKG_PKGVAR=str(PACKAGE_ROOT / "var"), SYNOPKG_PKGTMP=str(PACKAGE_ROOT / "tmp"))
+        def action(name):
+            subprocess.run(["sh", str(control), name], env=env, check=True, timeout=45)
+        try:
+            action("start")
+            update = {"revision": self.current()["revision"], "interval": 4}
+            with ThreadPoolExecutor(1) as pool:
+                save = pool.submit(invoke, update)
+                deadline = time.monotonic() + 10
+                while not backup.exists() and time.monotonic() < deadline:
+                    time.sleep(.01)
+                self.assertTrue(backup.exists(), "save never acquired the transaction lock")
+                action("stop")
+                code, result, _ = save.result()
+            self.assertEqual(code, 200, result)
+            self.assertTrue(result["restarted"])
+            self.assertFalse(self.current()["running"])
+            self.assertEqual(self.current()["config"]["interval"], 4)
+        finally:
+            action("stop")
 
 
 def serve(port):

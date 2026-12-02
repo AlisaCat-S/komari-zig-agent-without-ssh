@@ -267,21 +267,21 @@ pub fn formatHostHeader(allocator: std.mem.Allocator, host: []const u8, port: u1
 }
 
 pub fn basicInfoUrl(allocator: std.mem.Allocator, endpoint: []const u8, token: []const u8) ![]const u8 {
-    const raw = try std.fmt.allocPrint(allocator, "{s}/api/clients/uploadBasicInfo?token={s}", .{ trimEndpoint(endpoint), token });
-    defer allocator.free(raw);
-    return idna.convertUrlToAscii(allocator, raw);
+    return clientQueryUrl(allocator, endpoint, "uploadBasicInfo?token=", token);
 }
 
 pub fn v2RpcUrl(allocator: std.mem.Allocator, endpoint: []const u8, token: []const u8) ![]const u8 {
-    const raw = try std.fmt.allocPrint(allocator, "{s}/api/clients/v2/rpc?token={s}", .{ trimEndpoint(endpoint), token });
-    defer allocator.free(raw);
-    return idna.convertUrlToAscii(allocator, raw);
+    return clientQueryUrl(allocator, endpoint, "v2/rpc?token=", token);
 }
 
 pub fn registerUrl(allocator: std.mem.Allocator, endpoint: []const u8, hostname: []const u8) ![]const u8 {
-    const escaped = try percentEncode(allocator, hostname);
+    return clientQueryUrl(allocator, endpoint, "register?name=", hostname);
+}
+
+fn clientQueryUrl(allocator: std.mem.Allocator, endpoint: []const u8, route: []const u8, value: []const u8) ![]const u8 {
+    const escaped = try percentEncode(allocator, value);
     defer allocator.free(escaped);
-    const raw = try std.fmt.allocPrint(allocator, "{s}/api/clients/register?name={s}", .{ trimEndpoint(endpoint), escaped });
+    const raw = try std.fmt.allocPrint(allocator, "{s}/api/clients/{s}{s}", .{ trimEndpoint(endpoint), route, escaped });
     defer allocator.free(raw);
     return idna.convertUrlToAscii(allocator, raw);
 }
@@ -293,12 +293,7 @@ pub fn reportWsUrl(allocator: std.mem.Allocator, endpoint: []const u8, token: []
 pub fn reportWsUrlForProtocol(allocator: std.mem.Allocator, endpoint: []const u8, token: []const u8, protocol_version: i32) ![]const u8 {
     const base = try wsEndpoint(allocator, endpoint);
     defer allocator.free(base);
-    const raw = if (protocol_version >= 2)
-        try std.fmt.allocPrint(allocator, "{s}/api/clients/v2/rpc?token={s}", .{ trimEndpoint(base), token })
-    else
-        try std.fmt.allocPrint(allocator, "{s}/api/clients/report?token={s}", .{ trimEndpoint(base), token });
-    defer allocator.free(raw);
-    return idna.convertUrlToAscii(allocator, raw);
+    return clientQueryUrl(allocator, base, if (protocol_version >= 2) "v2/rpc?token=" else "report?token=", token);
 }
 
 pub fn addCloudflareHeaders(headers: *Headers, cfg: anytype) void {
